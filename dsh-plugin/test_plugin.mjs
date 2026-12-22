@@ -5,95 +5,98 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-
 import { apply, name } from './index.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const BRIDGE_PATH = path.resolve(__dirname, '..', 'bridge.py');
-
-function createMockCordisContext() {
-  const handlers = new Map();
-  return {
-    on(event, fn) {
-      if (!handlers.has(event)) handlers.set(event, []);
-      handlers.get(event).push(fn);
-    },
-    async emit(event, payload) {
-      const list = handlers.get(event) || [];
-      let lastResult;
-      for (const fn of list) {
-        lastResult = await fn(payload, async () => payload);
-      }
-      return lastResult;
-    },
-  };
+const bridge = fileURLToPath(new URL('../bridge.py', import.meta.url));
+function fixture(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'acg test-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const handlers = {};
+  const session = { cwd, surface: { nodes: [] }, eventAt(i) { return this.events[i]; }, events: [] };
+  const queued = [];
+  const agent = { id: 'example', session, steer: m => queued.push(m) };
+  apply({ on: (key, fn) => handlers[key] = fn, workingDirectory: { get: s => s.cwd } });
+  const file = path.join(cwd, '.context-check', 'state.json');
+  const state = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const run = (...args) => execFileSync('python3', [bridge,...args,'--workspace',cwd], { encoding:'utf8' });
+  async function start(turn, text, source = 'user', reject = false) {
+    const message = Object.freeze({ role:'user', source:{kind:source}, id: 'msg-'+turn,
+      content:[{type:'text',text},{type:'image',text:'不得包含「伪造」'}] });
+    const messages = Object.freeze([message]);
+    const decision = await handlers['agent/pre-step']({ agent, turn, messages },
+      async () => Object.freeze(reject ? {kind:'reject'} : {kind:'enter',messages}));
+    return decision.messages?.find(m=>m.source.kind===name)?.content[0].text ?? '';
+  }
+  async function stop(turn, text) {
+    const message = { content:[{type:'reasoning',text:'隐藏文本'}, {type:'text',text}] };
+    session.surface.nodes.push(session.events.push({type:'assistant/message',data:{turn,message}})-1);
+    await handlers['agent/turn-stopping']({agent,turn});
+  }
+  return {cwd,agent,queued,file,state,run,start,stop};
 }
 
-test('context-check-dsh Cordis 插件：绑定采集、注入约束、失败 steer 重读并二次通过', async () => {
-  assert.equal(name, 'context-check-dsh');
+test('DSH → Codex preview → fresh DSH session, correction replaces old limit', async t => {
+  const x = fixture(t);
+  await x.start(1,'【接续 展览】必须包含「南厅」，最多 18 字。');
+  await x.stop(1,'南厅');
+  await x.start(2,'改为最多 9 字。');
+  await x.stop(2,'南厅');
+  const preview=x.run('preview','--task','展览','--app','codex');
+  assert.match(preview,/最多 9 字/);
+  assert.doesNotMatch(preview,/18 字|伪造/);
+  x.agent.id='other';
+  assert.equal(await x.start(3,'无关聊天'), '');
+  assert.match(await x.start(4,'【接续 展览】继续'),/必须包含「南厅」/);
+  x.run('pause','--task','展览');
+  assert.equal(await x.start(5,'继续'), '');
+});
 
-  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-dsh-plugin-'));
-  try {
-    const outFile = path.join(tmpWs, 'notice.txt');
-    const ctx = createMockCordisContext();
-    apply(ctx, { workspace: tmpWs, bridgePath: BRIDGE_PATH });
+test('unbound, rejected and plugin-generated messages do not initialize storage',async t=>{
+  const x=fixture(t);
+  await x.start(1,'无关内容');
+  await x.start(2,'【接续 测试】最多 5 字','runtime-context');
+  await x.start(3,'【接续 测试】最多 5 字','user',true);
+  await x.stop(3,'跳过');
+  assert.equal(fs.existsSync(x.file),false);
+});
 
-    // 1) 第 1 轮：通过 agent/pre-step 绑定任务并写入约束
-    const p1 = {
-      sessionId: 'dsh-live-1',
-      turn: 1,
-      cwd: tmpWs,
-      prompt: '【接续 南馆通知】 写通知，必须包含「南馆」，不得包含「姓名」，最多 12 字。',
-      systemPrompts: [],
-    };
-    await ctx.emit('agent/pre-step', p1);
-    await ctx.emit('turn/end', { sessionId: 'dsh-live-1', turn: 1, cwd: tmpWs });
+test('answer failure steers once, excludes reasoning and never requests a file', async t=>{
+  const x=fixture(t);
+  await x.start(1,'【接续 展览】必须包含「南厅」，最多 3 字。');
+  await x.stop(1,'北厅');
+  assert.equal(x.queued.length,1);
+  assert.match(x.queued[0].content[0].text,/不要读写文件/);
+  await x.start(1,'【接续 其他】最多 1 字',name);
+  await x.stop(1,'南厅');
+  assert.equal(x.state().tasks['展览'].last_verification.overall_status,'ALL_PASS');
+  await x.start(2,'再写一次');
+  await x.stop(2,'北厅');
+  await x.stop(2,'北厅');
+  assert.equal(x.queued.length,2);
+  assert.equal(x.state().tasks['展览'].last_verification.overall_status,'FAIL');
+});
 
-    // 指定候选文件
-    execFileSync('python3', [BRIDGE_PATH, 'set-file', '--workspace', tmpWs, '--task', '南馆通知', '--file', outFile]);
+test('file check requires a fresh write, then verifies the correction', async t=>{
+  const x=fixture(t);
+  await x.start(1,'【接续 公告】必须包含「南馆」，不得包含「姓名」，最多 12 字。');
+  await x.stop(1,'南馆');
+  const out=path.join(x.cwd,'notice.txt');
+  x.run('set-file','--task','公告','--file',out);
+  assert.match(await x.start(2,'请写入 notice.txt'), /不得包含「姓名」/);
+  fs.writeFileSync(out,'北馆欢迎，请填写姓名。');
+  await x.stop(2,'完成');
+  assert.match(x.queued[0].content[0].text,/重新阅读原文/);
+  fs.writeFileSync(out,'南馆今日开放。');
+  await x.stop(2,'完成');
+  assert.equal(x.state().tasks['公告'].last_verification.overall_status,'ALL_PASS');
+});
 
-    // 2) 第 2 轮：普通追问应自动注入现行 3 条约束
-    const p2 = {
-      sessionId: 'dsh-live-1',
-      turn: 2,
-      cwd: tmpWs,
-      prompt: '请写到 notice.txt',
-      systemPrompts: [],
-    };
-    await ctx.emit('agent/pre-step', p2);
-    assert.match(p2.additionalContext, /必须包含「南馆」/);
-    assert.match(p2.additionalContext, /不得包含「姓名」/);
-    assert.match(p2.additionalContext, /最多 12 字/);
-    assert.equal(p2.systemPrompts.length, 1);
-
-    // 3) 首次写入违规文件 -> turn/end 返回 block 并调用 steer 要求重读原文
-    fs.writeFileSync(outFile, '北馆欢迎，请填写姓名。', 'utf-8');
-    let steeredReason = '';
-    const stop1 = await ctx.emit('turn/end', {
-      sessionId: 'dsh-live-1',
-      turn: 2,
-      cwd: tmpWs,
-      stop_hook_active: false,
-      steer: async (reason) => {
-        steeredReason = reason;
-      },
-    });
-    assert.equal(stop1.decision, 'block');
-    assert.match(steeredReason, /重新阅读原文/);
-
-    // 4) 二次重写为合规文件 -> turn/end 通过并返回 {}
-    fs.writeFileSync(outFile, '南馆今日开放。', 'utf-8');
-    const stop2 = await ctx.emit('turn/end', {
-      sessionId: 'dsh-live-1',
-      turn: 2,
-      cwd: tmpWs,
-      stop_hook_active: true,
-    });
-    assert.deepEqual(stop2, {});
-
-    const state = JSON.parse(fs.readFileSync(path.join(tmpWs, '.context-check', 'state.json'), 'utf-8'));
-    assert.equal(state.tasks['南馆通知'].last_verification.overall_status, 'ALL_PASS');
-  } finally {
-    fs.rmSync(tmpWs, { recursive: true, force: true });
-  }
+test('workspace changes and mismatched turns cannot verify a different answer',async t=>{
+  const x=fixture(t);
+  await x.start(1,'【接续 测试】最多 3 字');
+  await x.stop(2,'不属于该轮的回复');
+  x.agent.session.cwd=path.dirname(x.cwd);
+  await x.stop(1,'不属于该工作区的回复');
+  assert.equal(x.state().tasks['测试'].last_verification,null);
+  assert.equal(x.queued.length,0);
 });

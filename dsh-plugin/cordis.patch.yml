@@ -1,6 +1,5 @@
-# DeepSeek Harness (dsh) bundle patch（由 package.json 的 dsh.bundle.patch 自动加载）
-# 未指定 workspace 时默认使用当前会话的 cwd / 工作目录
+# Legacy local link created by install.py. Registry installs use the root patch.
 - insert:
-  - id: context-check-dsh
-    name: context-check-dsh
-    disabled: false
+    - id: context-check-dsh
+      name: context-check-dsh
+      inject: [workingDirectory]

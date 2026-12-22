@@ -2,11 +2,31 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A **zero-dependency, local-first AI context enhancement, constraint checker, and cross-tool sync plugin** for **Antigravity**, **Codex**, and **DeepSeek Harness (`dsh`)**.
+AI Context Guard shares explicit task constraints across sessions in one working directory. It checks required and forbidden phrases and length limits, tracks corrections and can request one revision.
 
-Extract structured task goals and hard constraints from your conversations, sync only trusted active rules across AI tools without leaking raw chat logs, verify candidate outputs deterministically, and automatically prompt the model to re-read and rewrite on failure.
+## Install in DeepSeek Harness
 
-Built exclusively with the **Python 3 standard library** (including Tkinter) and **Node.js built-in modules** — no `pip install`, no `npm install`, no API keys, and no network access required.
+This community plugin is distributed through GitHub. In the DSH plugin manager, paste this GitHub reference and restart if prompted. Disable any older `context-check-dsh` link first.
+
+```text
+github:xxxxyhh/ai-context-guard
+```
+
+Or use the DSH CLI. Replace `desktop` with `headless` or `tui` if that is your profile.
+
+```sh
+dsh plugin --profile desktop add github:xxxxyhh/ai-context-guard
+```
+
+In a test folder, send `【接续 展会】写一则通知，必须包含「南厅」，最多 18 字。` Then send `改为最多 9 字。` Start another session in that folder and send `【接续 展会】按上次要求再写一条。` Check for 南厅 and a maximum of nine non-whitespace characters. The task prefix and rule examples use Chinese syntax.
+
+The plugin uses the DSH desktop Python runtime when available, otherwise system Python 3. Set `CONTEXT_CHECK_PYTHON` to an absolute interpreter path if needed. It uses the DSH 0.2.1-rc.2 pre-step and turn-stopping events. A failed check can cause one extra model request and consume quota. Without a candidate file, only the reply is revised.
+
+Use trusted projects only. Task state is stored in plaintext in `.context-check/state.json`. Injected summaries enter DSH history and go to the selected model. Keep secrets out. Remove with `dsh plugin --profile desktop remove dsh-ai-context-guard` or the plugin manager. Project data stays on disk.
+
+## Other clients and repository tools
+
+The sections below describe the full GitHub checkout. The DSH bundle only needs the plugin entry, Python modules and bundle metadata.
 
 ## Project Structure
 
@@ -22,15 +42,14 @@ Built exclusively with the **Python 3 standard library** (including Tkinter) and
 
 ### 0. Download
 
-- **Option A (Easiest — Releases)**: Download `context-check.zip` from [Latest Release](https://github.com/xxxxyhh/ai-context-guard/releases/latest), then unzip it.
-- **Option B (Download ZIP)**: Click the green **`<> Code`** button at the top of this page → **`Download ZIP`**, then unzip it.
-- **Option C (Git Clone)**:
+- **Option A (Download ZIP)**: Click the green **`<> Code`** button at the top of this page → **`Download ZIP`**, then unzip it.
+- **Option B (Git Clone)**:
   ```bash
   git clone https://github.com/xxxxyhh/ai-context-guard.git
   cd ai-context-guard
   ```
 
-### 1. One-Click Plugin Installer (Recommended)
+### 1. Source installer
 
 - **macOS**: Double-click `一键安装.command`
 - **Windows**: Double-click `一键安装.bat` (automatically tries `py -3`, falls back to `python`)
@@ -39,7 +58,7 @@ Built exclusively with the **Python 3 standard library** (including Tkinter) and
   python3 install.py
   ```
 
-Select your target project folder and click **Install** to automatically set up toggleable plugins for Antigravity (`~/.gemini/config/plugins/context-check`) and DeepSeek Harness (`~/.dsh/profiles/desktop`, with automatic `.bak` backup). Restart the target app to enable, disable, or uninstall the plugin directly from its plugin manager.
+Select the project folder and the integrations to enable. The legacy local DSH link is off by default.
 
 ### 2. Launch the Desktop Verification Prototype
 
@@ -122,7 +141,7 @@ python3 bridge.py clear --workspace /path/to/workspace --task TaskName
 
 - **Turn Pairing**: Antigravity tracks turns via `invocationNum == 0`, `initialNumSteps`, and `Stop` cycles (preventing duplicate injection across tool-call sub-invocations and ignoring self-injected text). Codex pairs opaque UUID `turn_id`s strictly against the latest submitted turn.
 - **Baseline & Stale File Guard**: Each new turn snapshots the candidate file baseline and clears prior verdicts. If the file was not updated during the turn (`STALE_CANDIDATE`) or no output evidence exists (`NO_EVIDENCE`), verification never reports pass.
-- **Auto-Retry on Failure**: When output verification fails, Antigravity (`decision: "continue"`) and DeepSeek Harness (`decision: "block"` + `steer`) automatically instruct the model to re-read the original file and regenerate — capped at 1 automatic retry per turn via `continuationActive` / `stop_hook_active`.
+- **Retry**. One failed check can trigger one revision. A reply-only check requests a corrected response without asking for file edits.
 - **Disabled Rules Transparency**: Unchecked rules are listed separately under "Disabled This Round" in reports, never counted as passed, and overall success states "Enabled Conditions Passed" rather than implying all user intent is satisfied.
 - **Strict Path & Data Isolation**: Missing or out-of-workspace `cwd` payloads are rejected; symlink escapes are blocked for config, state, and candidate paths; imported text is treated purely as data and never executed.
 

@@ -96,6 +96,9 @@ def install_dsh_desktop_plugin(home_dir: Optional[Path] = None) -> Tuple[bool, s
     if not pkg_path.exists():
         return False, f"未检测到 DeepSeek Harness desktop 配置（{pkg_path}），已跳过。"
 
+    pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
+    if "dsh-ai-context-guard" in pkg.get("dependencies", {}):
+        return False, "已通过 DSH 安装 dsh-ai-context-guard，跳过旧版本地链接，避免重复加载。"
     bak_path = desktop_dir / "package.json.bak"
     if not bak_path.exists():
         shutil.copy2(pkg_path, bak_path)
@@ -113,6 +116,8 @@ def install_dsh_desktop_plugin(home_dir: Optional[Path] = None) -> Tuple[bool, s
     except OSError:
         # Windows 未开启开发者模式/管理员权限时无符号链接权限，自动降级为目录复制
         shutil.copytree(DSH_PLUGIN_DIR.resolve(), link_path)
+        for module in ("bridge.py", "checker.py"):
+            shutil.copy2(PROJECT_DIR / module, link_path / module)
 
     pkg = json.loads(pkg_path.read_text(encoding="utf-8"))
     pkg.setdefault("dependencies", {})["context-check-dsh"] = f"link:{DSH_PLUGIN_DIR.resolve()}"
@@ -163,7 +168,7 @@ class InstallerApp:
 
         self.workspace_var = tk.StringVar(value=str(PROJECT_DIR))
         self.opt_agy = tk.BooleanVar(value=True)
-        self.opt_dsh = tk.BooleanVar(value=True)
+        self.opt_dsh = tk.BooleanVar(value=False)
         self.opt_ws_hooks = tk.BooleanVar(value=False)
 
         self._build_ui()
@@ -201,7 +206,7 @@ class InstallerApp:
         ).pack(anchor="w", pady=2)
         ttk.Checkbutton(
             opt_box,
-            text="DeepSeek Harness (dsh) 桌面端可开关插件（写入 ~/.dsh/profiles/desktop）",
+            text="DSH 旧版本地链接（已安装 dsh-ai-context-guard 时无需勾选）",
             variable=self.opt_dsh,
         ).pack(anchor="w", pady=2)
         ttk.Checkbutton(

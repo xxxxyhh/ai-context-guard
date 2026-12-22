@@ -1,0 +1,15 @@
+{
+  "name": "dsh-ai-context-guard",
+  "version": "0.2.0",
+  "private": true,
+  "description": "AI Context Guard · 跨 DeepSeek Harness、Codex 和 Antigravity 同步已绑定任务的约束，核对回复并提示纠正。",
+  "type": "module",
+  "main": "./dsh-plugin/index.mjs",
+  "files": ["dsh-plugin/index.mjs", "cordis.patch.yml", "bridge.py", "checker.py", "README.zh-CN.md"],
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "cordis-plugin", "context-check"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "repository": { "type": "git", "url": "git+https://github.com/xxxxyhh/ai-context-guard.git" },
+  "homepage": "https://github.com/xxxxyhh/ai-context-guard#readme",
+  "license": "UNLICENSED",
+  "scripts": { "test": "node --test dsh-plugin/test_plugin.mjs" }
+}

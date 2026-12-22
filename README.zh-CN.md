@@ -2,9 +2,33 @@
 
 [English](README.md) | 简体中文
 
-面向在不同 AI 工具之间切换的本地轻量桌面原型：将对话整理为可确认、可带走的任务说明，并在拿到候选结果后按已确认约束逐项核验。
+AI Context Guard 在同一工作目录内同步你明确绑定的任务。它能记住必含词、禁用词、字数上限和后续更正，核对回复或你指定的候选文件。
 
-仅使用 Python 3 标准库（含 Tkinter），无需安装依赖、无需密钥、无网络访问。
+## DeepSeek Harness 快速安装
+
+插件通过 GitHub 分发，未发布到 npm。在 DSH 的插件管理器选择添加插件，粘贴下面的 GitHub 地址，确认安装并按提示重启。若已安装旧版 `context-check-dsh`，请先停用旧版，以免重复处理。
+
+```text
+github:xxxxyhh/ai-context-guard
+```
+
+也可用官方命令行安装到桌面配置。使用命令行对话时，把 `desktop` 换成对应的 `headless` 或 `tui`。
+
+```sh
+dsh plugin --profile desktop add github:xxxxyhh/ai-context-guard
+```
+
+1. 打开一个测试目录，发送「【接续 展会】写一则通知，必须包含「南厅」，最多 18 字。」
+2. 在同一会话发送「改为最多 9 字。」
+3. 在同一目录新开会话，发送「【接续 展会】按上次要求再写一条。」检查回复中是否有“南厅”，长度是否在 9 字以内。
+
+只用 DSH 时不需要下载源码。插件通过 DSH 自带或系统的 Python 3 运行，找不到解释器时可将 `CONTEXT_CHECK_PYTHON` 设为 Python 3 的绝对路径。若无反应，先核对安装的配置、工作目录和任务名。使用 DSH 0.2.1-rc.2 的 `agent/pre-step` 和 `agent/turn-stopping` 事件。一次核验失败最多触发一次追加请求，可能消耗模型额度。未指定文件时只要求重写回答。
+
+任务信息保存在工作目录的 `.context-check/state.json`，未加密。注入的摘要会进入 DSH 会话并发送给所选模型。仅在可信工作区使用，不要填入秘密。卸载可在插件管理器操作，也可运行 `dsh plugin --profile desktop remove dsh-ai-context-guard`。卸载保留任务文件。
+
+## 源码版与其他客户端
+
+下文介绍完整 GitHub 项目，包含桌面核验工具、Codex 和 Antigravity 的接入方式。
 
 ## 文件结构
 
@@ -20,24 +44,23 @@
 ## 启动与一键安装
 
 ### 0. 下载方式
-- **方式 A（推荐，直接下安装包）**：前往 [Latest Release](https://github.com/xxxxyhh/ai-context-guard/releases/latest) 下载最新版 `context-check.zip` 并解压。
-- **方式 B（网页直接下源码）**：点击页面上方绿色 **`<> Code`** 按钮 → **`Download ZIP`**，下载后解压。
-- **方式 C（Git 克隆）**：
+- **方式 A（网页直接下源码）**：点击页面上方绿色 **`<> Code`** 按钮 → **`Download ZIP`**，下载后解压。
+- **方式 B（Git 克隆）**：
   ```bash
   git clone https://github.com/xxxxyhh/ai-context-guard.git
   cd ai-context-guard
   ```
 
-### 1. 一键安装插件（推荐，免手动配文件）
+### 1. 源码版安装向导
 - **macOS**：直接双击目录里的 **`一键安装.command`**
 - **Windows**：直接双击目录里的 **`一键安装.bat`**（自动优先调用 `py -3`，无需手动配路径）
 - **Linux / 命令行**：运行 `python3 install.py`
 
-在弹出的中文向导窗口里选好目标项目目录，点击 **「一键安装」**，会自动把可开关插件安装到 Antigravity 和 `DeepSeek Harness.app`（安装前自动备份原有配置，随时可点 **「一键卸载插件」** 干净移除）。重启对应软件即可在插件列表里直接开关。
+选择目标项目目录，勾选需要的客户端，点击「一键安装」。DSH 的旧版本地链接默认关闭。
 
 ### 2. 启动桌面核验原型
 
-在 `context-check` 目录下直接运行：
+在仓库根目录下直接运行：
 
 ```bash
 python3 main.py
@@ -94,7 +117,7 @@ python3 bridge.py setup --workspace /path/to/new-test-workspace
 
 ### 2. 绑定任务与日常使用
 
-- 在 Codex 或 Antigravity 的任意新会话首句加上显式前缀：`【接续 任务名】`（任务名限 1–32 位中英文、数字、`_`、`-`）。
+- 在 Codex、Antigravity 或 DSH 的任意新会话首句加上显式前缀：`【接续 任务名】`（任务名限 1–32 位中英文、数字、`_`、`-`）。
 - 一次绑定后，后续普通消息自动增量同步；未绑定会话不采集、不分享。
 - 仅提取显式目标（`目标：...` 或明确写作目标）和结构化规则（必含/禁含/字数上限及显式修订）；助手建议、未知语义和疑似敏感内容（手机号、邮箱、密钥等）不会自动写入规则或跨应用注入。
 - 跨应用注入仅包含现行生效的可信结构化约束，不带历史被替代数字、不带原始聊天记录。
@@ -148,7 +171,7 @@ node --test dsh-plugin/test_plugin.mjs
 ### 可开关插件安装方式（Antigravity / DeepSeek harness）
 
 - **Antigravity**：在 `~/.gemini/config/plugins/context-check/` 放入 `plugin.json` 与 `hooks.json`（内容由 `bridge.py setup` 生成的 `.agents/hooks.json` 复用），重启后即可在插件列表里随时一键开启、关闭或卸载。
-- **DeepSeek harness (`dsh`)**：`dsh-plugin/` 已包含标准 `dsh.bundle.patch` 声明（无需发布 npm）。将其链接到 `~/.dsh/profiles/desktop/node_modules/context-check-dsh`，并在 `desktop/package.json` 的 `dependencies` 与 `dsh.profile.bundles` 中加入 `context-check-dsh`，重启 `DeepSeek Harness.app` 即可在插件管理列表里看到并随时开关。
+- DSH 用户请优先使用本页开头的 GitHub 安装方式。旧版本地链接仅用于开发。
 
 ## 现有限制与边界
 

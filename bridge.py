@@ -235,6 +235,8 @@ def _locked_state(workspace: Path) -> Iterator[Dict[str, Any]]:
     lock_path = state_dir / LOCK_FILE_NAME
     state_path = state_dir / STATE_FILE_NAME
 
+    if lock_path.is_symlink() or state_path.is_symlink():
+        raise ValueError("拒绝使用符号链接指向的状态或锁文件")
     with lock_path.open("a+", encoding="utf-8") as lock_file:
         _acquire_file_lock(lock_file)
         try:
@@ -1043,16 +1045,13 @@ def handle_hook(app: str, event: str, workspace: Path, payload: Dict[str, Any]) 
                     task.setdefault("turn_file_baseline", {})[session_key] = (
                         _snapshot_candidate_baseline(task, workspace)
                     )
-                    cand_name = (
-                        Path(task["candidate_file"]).name
-                        if task.get("candidate_file")
-                        else "目标输出文件"
-                    )
-                    retry_reason = (
-                        f"核验未通过，禁止就此结束。\n"
-                        f"请先重新阅读原文文件「{cand_name}」，对照以下未通过原因修改并重新生成写回该文件：\n"
-                        f"{ver_res['report_text']}"
-                    )
+                    if task.get("candidate_file"):
+                        cand_name = Path(task["candidate_file"]).name
+                        instruction = f"请先重新阅读原文文件「{cand_name}」，对照未通过原因修改并重新生成写回该文件。"
+                    else:
+                        cand_name = "当前回复"
+                        instruction = "仅修正本轮回复，重新生成符合约束的答案。不要读写文件。"
+                    retry_reason = f"核验未通过。{instruction}\n{ver_res['report_text']}"
                     _append_audit(
                         task,
                         "retry_requested",
@@ -1303,6 +1302,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         except json.JSONDecodeError:
             print("{}")
             return 0
+        if args.app == "dsh" and not _BIND_PREFIX_RE.match(str(payload.get("prompt") or "")):
+            state = _read_state_readonly(workspace)
+            if f"dsh:{payload.get('session_id')}" not in state["bindings"]:
+                print("{}")
+                return 0
         out = handle_hook(args.app, args.event, workspace, payload)
         print(json.dumps(out, ensure_ascii=False))
         return 0

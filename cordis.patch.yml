@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-ai-context-guard
+      name: dsh-ai-context-guard
+      inject: [workingDirectory]

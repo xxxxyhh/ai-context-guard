@@ -33,6 +33,18 @@ class TestOneClickInstaller(unittest.TestCase):
             self.assertFalse(plugin_dir.exists())
             self.assertFalse(install.uninstall_antigravity_plugin(home_dir=fake_home))
 
+    def test_dsh_registry_package_prevents_double_install(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            profile = Path(home) / ".dsh/profiles/desktop"
+            profile.mkdir(parents=True)
+            manifest = profile / "package.json"
+            original = json.dumps({"dependencies": {"dsh-ai-context-guard": "0.2.0"}})
+            manifest.write_text(original, encoding="utf-8")
+            self.assertFalse(install.install_dsh_desktop_plugin(Path(home))[0])
+            self.assertFalse(install.uninstall_dsh_desktop_plugin(Path(home))[0])
+            self.assertEqual(manifest.read_text(encoding="utf-8"), original)
+            self.assertFalse((profile / "node_modules").exists())
+
     def test_install_and_uninstall_dsh_desktop_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fake_home = Path(tmpdir) / "home"
